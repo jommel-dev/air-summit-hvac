@@ -1780,6 +1780,571 @@ export class SerialNumberService {
     };
   }
 
+  async getReleasedSerialReport(input: {
+    dateFromInput?: string;
+    dateToInput?: string;
+    branchId?: number;
+  }) {
+    const range = this.resolveReportDateRange(input.dateFromInput, input.dateToInput);
+    if ('error' in range) {
+      return { success: false, message: range.error };
+    }
+
+    const branchId = this.toReportBranchId(input.branchId);
+    if (branchId === undefined) {
+      return { success: false, message: 'branchId must be a valid number' };
+    }
+
+    const rowsResult = await this.databaseService.query<{
+      releaseDate: string | null;
+      serialNumber: string | null;
+      unitType: string | null;
+      status: string | null;
+      brandName: string | null;
+      brandType: string | null;
+      productName: string | null;
+      capacityName: string | null;
+      salesOrderNumber: string | null;
+    }>(
+      `WITH normalized_events AS (
+         SELECT
+           e.serial_id,
+           e.created_at,
+           LOWER(REPLACE(REPLACE(TRIM(COALESCE(e.new_status, '')), '_', '-'), ' ', '-')) AS new_status
+         FROM tblserial_number_events e
+         WHERE e.created_at::date >= $1::date
+           AND e.created_at::date <= $2::date
+       ),
+       first_release AS (
+         SELECT DISTINCT ON (serial_id)
+           serial_id,
+           created_at AS released_at
+         FROM normalized_events
+         WHERE new_status IN ('installed', 'delivered', 'sold', 'released', 'out', 'outbound')
+         ORDER BY serial_id, created_at ASC
+       ),
+       fallback_release AS (
+         SELECT
+           sn.id AS serial_id,
+           COALESCE(so.created_at, sn.created_at) AS released_at
+         FROM tblserial_numbers sn
+         LEFT JOIN tblsales_order so
+           ON so.id::text = COALESCE(
+             to_jsonb(sn)->>'salesId',
+             to_jsonb(sn)->>'sales_id',
+             ''
+           )
+         WHERE LOWER(REPLACE(REPLACE(TRIM(COALESCE(to_jsonb(sn)->>'status', '')), '_', '-'), ' ', '-'))
+               IN ('installed', 'delivered', 'sold', 'released', 'out', 'outbound')
+           AND COALESCE(so.created_at, sn.created_at)::date >= $1::date
+           AND COALESCE(so.created_at, sn.created_at)::date <= $2::date
+           AND NOT EXISTS (
+             SELECT 1
+             FROM tblserial_number_events e
+             WHERE e.serial_id = sn.id
+               AND LOWER(REPLACE(REPLACE(TRIM(COALESCE(e.new_status, '')), '_', '-'), ' ', '-'))
+                   IN ('installed', 'delivered', 'sold', 'released', 'out', 'outbound')
+           )
+       ),
+       released AS (
+         SELECT serial_id, released_at FROM first_release
+         UNION ALL
+         SELECT serial_id, released_at FROM fallback_release
+       )
+       SELECT
+         released.released_at::date::text AS "releaseDate",
+         COALESCE(
+           to_jsonb(sn)->>'serialNumber',
+           to_jsonb(sn)->>'serial_number',
+           ''
+         ) AS "serialNumber",
+         COALESCE(
+           to_jsonb(sn)->>'unitType',
+           to_jsonb(sn)->>'unit_type',
+           ''
+         ) AS "unitType",
+         COALESCE(to_jsonb(sn)->>'status', '') AS status,
+         COALESCE(
+           NULLIF(TRIM(COALESCE(
+             to_jsonb(b)->>'brandName',
+             to_jsonb(b)->>'brand_name',
+             to_jsonb(b)->>'name',
+             ''
+           )), ''),
+           'Uncategorized'
+         ) AS "brandName",
+         COALESCE(to_jsonb(b)->>'type', '') AS "brandType",
+         COALESCE(
+           to_jsonb(p)->>'productName',
+           to_jsonb(p)->>'product_name',
+           ''
+         ) AS "productName",
+         COALESCE(
+           to_jsonb(c)->>'capacity',
+           to_jsonb(c)->>'capacityValue',
+           to_jsonb(c)->>'name',
+           ''
+         ) AS "capacityName",
+         COALESCE(so.so_number, '') AS "salesOrderNumber"
+       FROM released
+       JOIN tblserial_numbers sn
+         ON sn.id = released.serial_id
+       LEFT JOIN tblproducts p
+         ON p.id::text = COALESCE(
+           to_jsonb(sn)->>'productId',
+           to_jsonb(sn)->>'product_id',
+           ''
+         )
+       LEFT JOIN tblbrands b
+         ON b.id::text = COALESCE(
+           to_jsonb(p)->>'brandId',
+           to_jsonb(p)->>'brand_id',
+           ''
+         )
+       LEFT JOIN tblcapacity c
+         ON c.id::text = COALESCE(
+           to_jsonb(sn)->>'capacityId',
+           to_jsonb(sn)->>'capacity_id',
+           ''
+         )
+       LEFT JOIN tblsales_order so
+         ON so.id::text = COALESCE(
+           to_jsonb(sn)->>'salesId',
+           to_jsonb(sn)->>'sales_id',
+           ''
+         )
+       WHERE (
+         $3::text IS NULL
+         OR COALESCE(
+           to_jsonb(sn)->>'branchId',
+           to_jsonb(sn)->>'branch_id',
+           ''
+         ) = $3::text
+         OR COALESCE(
+           to_jsonb(sn)->>'branchId',
+           to_jsonb(sn)->>'branch_id',
+           ''
+         ) IN ('', '0')
+       )
+       ORDER BY
+         released.released_at::date ASC,
+         "brandName" ASC,
+         "productName" ASC,
+         "capacityName" ASC,
+         "serialNumber" ASC`,
+      [range.dateFrom, range.dateTo, branchId !== null ? String(branchId) : null],
+    );
+
+    type ReleasedSerialRow = {
+      serialNumber: string;
+      unitType: string;
+      status: string;
+      salesOrderNumber: string;
+    };
+    type ReleasedCapacityGroup = {
+      capacityName: string;
+      serials: ReleasedSerialRow[];
+    };
+    type ReleasedProductGroup = {
+      productName: string;
+      capacities: ReleasedCapacityGroup[];
+    };
+    type ReleasedBrandGroup = {
+      brandName: string;
+      products: ReleasedProductGroup[];
+    };
+    type ReleasedDateGroup = {
+      date: string;
+      brands: ReleasedBrandGroup[];
+    };
+
+    const dates: ReleasedDateGroup[] = [];
+
+    for (const row of rowsResult.rows) {
+      if (String(row.brandType ?? '').trim().toLowerCase() === 'mat') {
+        continue;
+      }
+
+      const serialNumber = String(row.serialNumber ?? '').trim();
+      if (!serialNumber) {
+        continue;
+      }
+
+      const releaseDate = String(row.releaseDate ?? '').trim();
+      const brandName = String(row.brandName ?? '').trim() || 'Uncategorized';
+      const productName = String(row.productName ?? '').trim() || 'Uncategorized';
+      const capacityName = String(row.capacityName ?? '').trim() || '-';
+      const serial: ReleasedSerialRow = {
+        serialNumber,
+        unitType: this.normalizeUnitType(row.unitType),
+        status: String(row.status ?? '').trim() || 'released',
+        salesOrderNumber: String(row.salesOrderNumber ?? '').trim(),
+      };
+
+      let dateGroup = dates.find((entry) => entry.date === releaseDate);
+      if (!dateGroup) {
+        dateGroup = { date: releaseDate, brands: [] };
+        dates.push(dateGroup);
+      }
+
+      let brandGroup = dateGroup.brands.find((entry) => entry.brandName === brandName);
+      if (!brandGroup) {
+        brandGroup = { brandName, products: [] };
+        dateGroup.brands.push(brandGroup);
+      }
+
+      let productGroup = brandGroup.products.find((entry) => entry.productName === productName);
+      if (!productGroup) {
+        productGroup = { productName, capacities: [] };
+        brandGroup.products.push(productGroup);
+      }
+
+      let capacityGroup = productGroup.capacities.find((entry) => entry.capacityName === capacityName);
+      if (!capacityGroup) {
+        capacityGroup = { capacityName, serials: [] };
+        productGroup.capacities.push(capacityGroup);
+      }
+
+      capacityGroup.serials.push(serial);
+    }
+
+    const datesWithCounts = dates.map((dateGroup) => {
+      const brands = dateGroup.brands.map((brandGroup) => {
+        const products = brandGroup.products.map((productGroup) => {
+          const capacities = productGroup.capacities.map((capacityGroup) => ({
+            capacityName: capacityGroup.capacityName,
+            serialCount: capacityGroup.serials.length,
+            serials: capacityGroup.serials,
+          }));
+          return {
+            productName: productGroup.productName,
+            serialCount: capacities.reduce((total, capacity) => total + capacity.serialCount, 0),
+            capacities,
+          };
+        });
+        return {
+          brandName: brandGroup.brandName,
+          serialCount: products.reduce((total, product) => total + product.serialCount, 0),
+          products,
+        };
+      });
+
+      return {
+        date: dateGroup.date,
+        serialCount: brands.reduce((total, brand) => total + brand.serialCount, 0),
+        brands,
+      };
+    });
+
+    const serialCount = datesWithCounts.reduce((total, dateGroup) => total + dateGroup.serialCount, 0);
+
+    return {
+      success: true,
+      item: {
+        dateFrom: range.dateFrom,
+        dateTo: range.dateTo,
+        totals: {
+          serialCount,
+          dateCount: datesWithCounts.length,
+        },
+        dates: datesWithCounts,
+      },
+    };
+  }
+
+  async getSerialSetCountReport(input: {
+    dateFromInput?: string;
+    dateToInput?: string;
+    branchId?: number;
+  }) {
+    const range = this.resolveReportDateRange(input.dateFromInput, input.dateToInput);
+    if ('error' in range) {
+      return { success: false, message: range.error };
+    }
+
+    const branchId = this.toReportBranchId(input.branchId);
+    if (branchId === undefined) {
+      return { success: false, message: 'branchId must be a valid number' };
+    }
+
+    const rowsResult = await this.databaseService.query<{
+      brandName: string | null;
+      brandType: string | null;
+      productName: string | null;
+      unit: string | null;
+      unitTypes: string | null;
+      capacityName: string | null;
+      serialCount: number | string | null;
+    }>(
+      `SELECT
+         COALESCE(
+           NULLIF(TRIM(COALESCE(
+             to_jsonb(b)->>'brandName',
+             to_jsonb(b)->>'brand_name',
+             to_jsonb(b)->>'name',
+             ''
+           )), ''),
+           'Uncategorized'
+         ) AS "brandName",
+         COALESCE(to_jsonb(b)->>'type', '') AS "brandType",
+         COALESCE(
+           to_jsonb(p)->>'productName',
+           to_jsonb(p)->>'product_name',
+           ''
+         ) AS "productName",
+         COALESCE(
+           to_jsonb(p)->>'unit',
+           'SET'
+         ) AS unit,
+         COALESCE(
+           to_jsonb(p)->>'unitTypes',
+           to_jsonb(p)->>'unit_types',
+           ''
+         ) AS "unitTypes",
+         COALESCE(
+           to_jsonb(c)->>'capacity',
+           to_jsonb(c)->>'capacityValue',
+           to_jsonb(c)->>'name',
+           ''
+         ) AS "capacityName",
+         COALESCE(stock.serial_count, 0)::int AS "serialCount"
+       FROM tblcapacity c
+       JOIN tblproducts p
+         ON p.id::text = COALESCE(
+           to_jsonb(c)->>'prodId',
+           to_jsonb(c)->>'prod_id',
+           to_jsonb(c)->>'productId',
+           to_jsonb(c)->>'product_id',
+           ''
+         )
+       LEFT JOIN tblbrands b
+         ON b.id::text = COALESCE(
+           to_jsonb(p)->>'brandId',
+           to_jsonb(p)->>'brand_id',
+           ''
+         )
+       LEFT JOIN (
+         SELECT
+           COALESCE(
+             to_jsonb(sn)->>'productId',
+             to_jsonb(sn)->>'product_id',
+             ''
+           ) AS product_id,
+           COALESCE(
+             to_jsonb(sn)->>'capacityId',
+             to_jsonb(sn)->>'capacity_id',
+             ''
+           ) AS capacity_id,
+           COUNT(*)::int AS serial_count
+         FROM tblserial_numbers sn
+         WHERE COALESCE(sn."isDefective", false) = false
+           AND LOWER(REPLACE(REPLACE(TRIM(COALESCE(to_jsonb(sn)->>'status', '')), '_', '-'), ' ', '-'))
+               NOT IN (
+                 'defective',
+                 'scanned',
+                 'reserved',
+                 'delivered',
+                 'installed',
+                 'for-delivery',
+                 'sold',
+                 'released',
+                 'out',
+                 'outbound'
+               )
+           AND sn.created_at::date >= $1::date
+           AND sn.created_at::date <= $2::date
+           AND (
+             $3::text IS NULL
+             OR COALESCE(
+               to_jsonb(sn)->>'branchId',
+               to_jsonb(sn)->>'branch_id',
+               ''
+             ) = $3::text
+             OR COALESCE(
+               to_jsonb(sn)->>'branchId',
+               to_jsonb(sn)->>'branch_id',
+               ''
+             ) IN ('', '0')
+           )
+         GROUP BY 1, 2
+       ) stock
+         ON stock.product_id = p.id::text
+        AND stock.capacity_id = c.id::text
+       WHERE COALESCE(to_jsonb(c)->>'deleted_at', '') = ''
+         AND COALESCE(to_jsonb(p)->>'deleted_at', '') = ''
+       ORDER BY "brandName" ASC, "productName" ASC, "capacityName" ASC`,
+      [range.dateFrom, range.dateTo, branchId !== null ? String(branchId) : null],
+    );
+
+    type SerialCountCapacity = {
+      capacityName: string;
+      serialCount: number;
+      setCount: number;
+      unpairedCount: number;
+      unit: string;
+    };
+    type SerialCountProduct = {
+      productName: string;
+      unit: string;
+      unitTypes: string[];
+      serialCount: number;
+      setCount: number;
+      unpairedCount: number;
+      capacities: SerialCountCapacity[];
+    };
+    type SerialCountBrand = {
+      brandName: string;
+      serialCount: number;
+      setCount: number;
+      unpairedCount: number;
+      products: SerialCountProduct[];
+    };
+
+    const brands: SerialCountBrand[] = [];
+
+    for (const row of rowsResult.rows) {
+      if (String(row.brandType ?? '').trim().toLowerCase() === 'mat') {
+        continue;
+      }
+
+      const brandName = String(row.brandName ?? '').trim() || 'Uncategorized';
+      const productName = String(row.productName ?? '').trim() || 'Uncategorized';
+      const capacityName = String(row.capacityName ?? '').trim() || '-';
+      const unit = String(row.unit ?? '').trim() || 'SET';
+      const unitTypes = this.parseConfiguredProductUnitTypes(row.unitTypes);
+      const serialCount = Number(row.serialCount) || 0;
+      const setStock = this.computeReportSetStock(serialCount, unit, unitTypes.length);
+
+      let brandGroup = brands.find((entry) => entry.brandName === brandName);
+      if (!brandGroup) {
+        brandGroup = {
+          brandName,
+          serialCount: 0,
+          setCount: 0,
+          unpairedCount: 0,
+          products: [],
+        };
+        brands.push(brandGroup);
+      }
+
+      let productGroup = brandGroup.products.find((entry) => entry.productName === productName);
+      if (!productGroup) {
+        productGroup = {
+          productName,
+          unit,
+          unitTypes,
+          serialCount: 0,
+          setCount: 0,
+          unpairedCount: 0,
+          capacities: [],
+        };
+        brandGroup.products.push(productGroup);
+      }
+
+      productGroup.capacities.push({
+        capacityName,
+        serialCount,
+        setCount: setStock.setCount,
+        unpairedCount: setStock.unpairedCount,
+        unit,
+      });
+      productGroup.serialCount += serialCount;
+      productGroup.setCount += setStock.setCount;
+      productGroup.unpairedCount += setStock.unpairedCount;
+      brandGroup.serialCount += serialCount;
+      brandGroup.setCount += setStock.setCount;
+      brandGroup.unpairedCount += setStock.unpairedCount;
+    }
+
+    const totals = brands.reduce(
+      (accumulator, brand) => {
+        accumulator.serialCount += brand.serialCount;
+        accumulator.setCount += brand.setCount;
+        accumulator.unpairedCount += brand.unpairedCount;
+        accumulator.capacityCount += brand.products.reduce(
+          (count, product) => count + product.capacities.length,
+          0,
+        );
+        return accumulator;
+      },
+      { serialCount: 0, setCount: 0, unpairedCount: 0, capacityCount: 0 },
+    );
+
+    return {
+      success: true,
+      item: {
+        dateFrom: range.dateFrom,
+        dateTo: range.dateTo,
+        totals,
+        brands,
+      },
+    };
+  }
+
+  private resolveReportDateRange(
+    dateFromInput?: string,
+    dateToInput?: string,
+  ): { dateFrom: string; dateTo: string } | { error: string } {
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    let dateFrom = String(dateFromInput ?? '').trim();
+    let dateTo = String(dateToInput ?? '').trim();
+
+    if (!dateFrom && !dateTo) {
+      return { error: 'Choose a date or a date range.' };
+    }
+
+    if (!dateFrom) {
+      dateFrom = dateTo;
+    }
+    if (!dateTo) {
+      dateTo = dateFrom;
+    }
+
+    if (!datePattern.test(dateFrom) || !datePattern.test(dateTo)) {
+      return { error: 'Dates must use YYYY-MM-DD.' };
+    }
+
+    if (dateFrom > dateTo) {
+      const swap = dateFrom;
+      dateFrom = dateTo;
+      dateTo = swap;
+    }
+
+    return { dateFrom, dateTo };
+  }
+
+  private toReportBranchId(branchId?: number): number | null | undefined {
+    if (branchId === undefined || branchId === null) {
+      return null;
+    }
+
+    const parsed = Number(branchId);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return undefined;
+    }
+
+    return parsed;
+  }
+
+  private computeReportSetStock(
+    serialCount: number,
+    unit: string,
+    unitTypeCount: number,
+  ): { setCount: number; unpairedCount: number } {
+    const normalizedUnit = String(unit ?? '').trim().toLowerCase();
+    if (normalizedUnit === 'set' && unitTypeCount > 0) {
+      return {
+        setCount: Math.floor(serialCount / unitTypeCount),
+        unpairedCount: serialCount % unitTypeCount,
+      };
+    }
+
+    return {
+      setCount: serialCount,
+      unpairedCount: 0,
+    };
+  }
+
   async insertBulk(
     serials: Array<{ serialNumber: string; unitType?: string; status?: string; productId?: number; capacityId?: number }>,
     auditActor?: AuditActorContext,

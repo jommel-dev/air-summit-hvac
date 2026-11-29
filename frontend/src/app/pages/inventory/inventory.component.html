@@ -63,27 +63,15 @@
       </div>
 
       <div class="flex gap-2">
-        @if (canMarkAsInstalled) {
-          <button
-            type="button"
-            (click)="openBulkInstallDialog()"
-            class="inline-flex items-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" class="mr-2 h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7h16M4 12h16M4 17h16M8 7v10m8-10v10" />
-            </svg>
-            Bulk Install Serials
-          </button>
-        }
         <button
           type="button"
-          (click)="goToSerialSearch()"
+          (click)="openReportPicker()"
           class="inline-flex items-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-6m3 6V7m3 10v-3M5 19h14a1 1 0 001-1V6a1 1 0 00-1-1H5a1 1 0 00-1 1v12a1 1 0 001 1z" />
           </svg>
-          Search Serials
+          Report
         </button>
         <button
           type="button"
@@ -504,24 +492,6 @@
                     </div>
                   }
 
-                  @if (canViewLandCostingReport()) {
-                    <div class="mt-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-                      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Land Costing Report</p>
-                          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Open the detailed report in a dedicated drawer.</p>
-                        </div>
-                        <button
-                          type="button"
-                          (click)="openLandCostingDrawer()"
-                          class="rounded-md border border-brand-300 px-3 py-1.5 text-xs font-medium text-brand-700 hover:bg-brand-50 dark:border-brand-500/40 dark:text-brand-300 dark:hover:bg-brand-500/10"
-                        >
-                          Open Land Costing Report
-                        </button>
-                      </div>
-                    </div>
-                  }
-
                   <div class="mt-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
                     <div class="flex items-center justify-between">
                       <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Serial Numbers</p>
@@ -710,6 +680,416 @@
         </section>
       </div>
     }
+
+  @if (isReportPickerOpen) {
+    <div class="fixed inset-0 z-[100020] bg-gray-950/55 backdrop-blur-sm" (click)="closeReportPicker()"></div>
+    <div class="fixed inset-0 z-[100021] flex items-center justify-center p-4">
+      <div class="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-[28px] border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900" (click)="$event.stopPropagation()">
+        <div class="border-b border-gray-200 bg-linear-to-r from-brand-50 via-white to-sky-50 px-6 py-5 dark:border-gray-800 dark:from-brand-500/10 dark:via-gray-900 dark:to-sky-500/10">
+          <p class="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-700 dark:text-brand-300">Inventory Report</p>
+          <h3 class="mt-2 text-xl font-semibold text-gray-900 dark:text-white">
+            {{ reportStep === 'dates' ? reportKindLabel(selectedReportKind) : 'Choose a report' }}
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            {{ reportStep === 'dates' ? reportDateHint(selectedReportKind) : 'Pick the report to generate, then set a date or a date range.' }}
+          </p>
+        </div>
+
+        <div class="space-y-3 overflow-y-auto px-6 py-5">
+          @if (reportError) {
+            <div class="rounded-2xl border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700 dark:border-error-500/20 dark:bg-error-500/10 dark:text-error-300">
+              {{ reportError }}
+            </div>
+          }
+
+          @if (reportStep === 'choose') {
+            <button
+              type="button"
+              (click)="selectInventoryReport('land-costing')"
+              class="flex w-full flex-col rounded-2xl border border-gray-200 px-4 py-3 text-left transition hover:border-brand-300 hover:bg-brand-50/60 dark:border-gray-700 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/10"
+            >
+              <span class="text-sm font-semibold text-gray-800 dark:text-white/90">Land Costing Report</span>
+              <span class="mt-1 text-xs text-gray-500 dark:text-gray-400">The existing per-capacity land costing report, with landed cost, SRP, and margin.</span>
+            </button>
+            <button
+              type="button"
+              (click)="selectInventoryReport('released')"
+              class="flex w-full flex-col rounded-2xl border border-gray-200 px-4 py-3 text-left transition hover:border-brand-300 hover:bg-brand-50/60 dark:border-gray-700 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/10"
+            >
+              <span class="text-sm font-semibold text-gray-800 dark:text-white/90">Serial Number Released</span>
+              <span class="mt-1 text-xs text-gray-500 dark:text-gray-400">Released serials by brand, product, and capacity, grouped by date.</span>
+            </button>
+            <button
+              type="button"
+              (click)="selectInventoryReport('counts')"
+              class="flex w-full flex-col rounded-2xl border border-gray-200 px-4 py-3 text-left transition hover:border-brand-300 hover:bg-brand-50/60 dark:border-gray-700 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/10"
+            >
+              <span class="text-sm font-semibold text-gray-800 dark:text-white/90">Serial Number Counts</span>
+              <span class="mt-1 text-xs text-gray-500 dark:text-gray-400">In-stock set counts for every brand, product, and capacity.</span>
+            </button>
+          } @else {
+            @if (selectedReportKind === 'land-costing') {
+              <label class="block text-sm text-gray-700 dark:text-gray-300">
+                Brand
+                <select
+                  [ngModel]="reportBrandName"
+                  (ngModelChange)="setReportBrand($event)"
+                  class="mt-1 h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-800 focus:border-brand-300 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                >
+                  <option value="">Select brand</option>
+                  @for (folder of brandFolders; track folder.name) {
+                    <option [value]="folder.name">{{ folder.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="block text-sm text-gray-700 dark:text-gray-300">
+                Product
+                <select
+                  [ngModel]="reportProductSelectValue"
+                  (ngModelChange)="setReportProduct($event)"
+                  class="mt-1 h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-800 focus:border-brand-300 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                >
+                  <option value="">Select product</option>
+                  @for (product of reportBrandProducts; track product.id) {
+                    <option [value]="product.id">{{ product.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="block text-sm text-gray-700 dark:text-gray-300">
+                Capacity
+                <select
+                  [ngModel]="reportCapacitySelectValue"
+                  (ngModelChange)="setReportCapacity($event)"
+                  [disabled]="!reportProductId"
+                  class="mt-1 h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-800 focus:border-brand-300 focus:outline-none disabled:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:disabled:bg-gray-800"
+                >
+                  <option value="">Select capacity</option>
+                  @for (capacity of reportProductCapacities; track capacity.id) {
+                    <option [value]="capacity.id">{{ capacity.name }}</option>
+                  }
+                </select>
+              </label>
+            }
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <app-date-picker
+                id="inventory-report-date-from"
+                mode="single"
+                [staticCalendar]="false"
+                [defaultDate]="reportDateFrom || undefined"
+                label="Date from"
+                placeholder="Select date"
+                (dateChange)="onReportDateFromChange($event)"
+              />
+              <app-date-picker
+                id="inventory-report-date-to"
+                mode="single"
+                [staticCalendar]="false"
+                [defaultDate]="reportDateTo || undefined"
+                label="Date to"
+                placeholder="Select date"
+                (dateChange)="onReportDateToChange($event)"
+              />
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-400">Leave one date empty to generate that single day.</p>
+          }
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-800">
+          @if (reportStep === 'dates') {
+            <button
+              type="button"
+              (click)="backToReportChoices()"
+              [disabled]="isGeneratingReport"
+              class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+            >
+              Back
+            </button>
+          } @else {
+            <span></span>
+          }
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              (click)="closeReportPicker()"
+              [disabled]="isGeneratingReport"
+              class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+            >
+              Cancel
+            </button>
+            @if (reportStep === 'dates') {
+              <button
+                type="button"
+                (click)="generateInventoryReport()"
+                [disabled]="isGeneratingReport"
+                class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-600 disabled:opacity-60"
+              >
+                {{ isGeneratingReport ? 'Generating...' : 'Generate' }}
+              </button>
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (isReportResultOpen) {
+    <div class="fixed inset-0 z-[100030] flex h-screen w-screen flex-col bg-white dark:bg-gray-950">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-gray-200 px-6 py-4 dark:border-gray-800">
+        <div>
+          <p class="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-700 dark:text-brand-300">Air Summit</p>
+          <h3 class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">{{ reportKindLabel(selectedReportKind) }}</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            {{ formatReportDate(reportDateFrom) }} to {{ formatReportDate(reportDateTo) }}
+            @if (selectedReportKind === 'land-costing' && landCostingScopeLabel) {
+              · {{ landCostingScopeLabel }}
+            }
+          </p>
+          @if (reportExportError) {
+            <p class="mt-1 text-xs text-error-600 dark:text-error-400">{{ reportExportError }}</p>
+          }
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            (click)="exportCurrentReport('excel')"
+            [disabled]="!canExportCurrentReport()"
+            class="rounded-lg border border-brand-300 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-brand-500/40 dark:text-brand-300 dark:hover:bg-brand-500/10"
+          >
+            Export Excel
+          </button>
+          <button
+            type="button"
+            (click)="exportCurrentReport('pdf')"
+            [disabled]="!canExportCurrentReport()"
+            class="rounded-lg border border-brand-300 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-brand-500/40 dark:text-brand-300 dark:hover:bg-brand-500/10"
+          >
+            Export PDF
+          </button>
+          <button
+            type="button"
+            (click)="closeReportResult()"
+            class="rounded-lg border border-gray-300 px-4 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+
+      <div class="min-h-0 flex-1 overflow-auto px-6 py-5">
+        @if (selectedReportKind === 'land-costing') {
+          @if (landCostingError) {
+            <p class="text-sm text-error-600 dark:text-error-400">{{ landCostingError }}</p>
+          } @else {
+            <div class="grid grid-cols-1 gap-2 md:grid-cols-4">
+              <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+                <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Serials</p>
+                <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ landCostingTotals.serialCount }}</p>
+              </div>
+              <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+                <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Total Landed Cost</p>
+                <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ landCostingTotals.landedCost | currency:'PHP':'symbol':'1.2-2' }}</p>
+              </div>
+              <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+                <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Total SRP</p>
+                <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ landCostingTotals.srp | currency:'PHP':'symbol':'1.2-2' }}</p>
+              </div>
+              @if (canViewLandCostingMargin()) {
+                <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+                  <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Margin</p>
+                  <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">
+                    {{ landCostingTotals.marginAmount | currency:'PHP':'symbol':'1.2-2' }}
+                    ({{ landCostingTotals.marginPercent | number:'1.2-2' }}%)
+                  </p>
+                </div>
+              }
+            </div>
+
+            @for (group of landCostingGroups; track group.productName + '::' + group.capacityName + '::' + group.vendorName + '::' + group.poNumber) {
+              <div class="mt-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Product (Capacity)</p>
+                <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ group.productName || '-' }} ({{ group.capacityName || '-' }})</p>
+                <p class="mt-2 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Dealer's Name</p>
+                <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ group.vendorName || '-' }}</p>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  PO: {{ group.poNumber || '-' }} | Date: {{ group.poDate ? (group.poDate | date:'yyyy-MM-dd') : '-' }}
+                </p>
+                <div class="mt-3 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+                  <table class="w-full min-w-[920px]">
+                    <thead>
+                      <tr class="border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800/50">
+                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">No.</th>
+                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Indoor</th>
+                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Outdoor</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">Landed Cost</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">SRP</th>
+                        @if (canViewLandCostingMargin()) {
+                          <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">Margin</th>
+                        }
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (row of group.rows; track row.indoorSerial + '::' + row.outdoorSerial; let rowIndex = $index) {
+                        <tr class="border-b border-gray-100 last:border-b-0 dark:border-gray-800/70">
+                          <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ rowIndex + 1 }}</td>
+                          <td class="px-3 py-2 text-xs" [ngClass]="row.indoorSerial ? getSerialStatusColorClass(row) : 'text-gray-700 dark:text-gray-300'">{{ row.indoorSerial || '-' }}</td>
+                          <td class="px-3 py-2 text-xs" [ngClass]="row.outdoorSerial ? getSerialStatusColorClass(row) : 'text-gray-700 dark:text-gray-300'">{{ row.outdoorSerial || '-' }}</td>
+                          <td class="px-3 py-2 text-right text-xs text-gray-700 dark:text-gray-300">{{ row.landedCost | currency:'PHP':'symbol':'1.2-2' }}</td>
+                          <td class="px-3 py-2 text-right text-xs text-gray-700 dark:text-gray-300">{{ row.srp | currency:'PHP':'symbol':'1.2-2' }}</td>
+                          @if (canViewLandCostingMargin()) {
+                            <td class="px-3 py-2 text-right text-xs font-medium" [ngClass]="row.marginAmount >= 0 ? 'text-success-700 dark:text-success-400' : 'text-error-700 dark:text-error-400'">
+                              {{ row.marginAmount | currency:'PHP':'symbol':'1.2-2' }}
+                            </td>
+                          }
+                        </tr>
+                      } @empty {
+                        <tr>
+                          <td [attr.colspan]="canViewLandCostingMargin() ? 6 : 5" class="px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400">No rows in this group.</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            } @empty {
+              <div class="mt-3 rounded-lg border border-gray-200 p-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                No serials linked to a purchase order in this period.
+              </div>
+            }
+          }
+        }
+
+        @if (selectedReportKind === 'released') {
+          <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
+            <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Released Serials</p>
+              <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ releasedReportTotals.serialCount }}</p>
+            </div>
+            <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Dates</p>
+              <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ releasedReportTotals.dateCount }}</p>
+            </div>
+          </div>
+
+          @for (dateGroup of releasedReportDates; track dateGroup.date) {
+            <section class="mt-4 rounded-lg border border-gray-200 dark:border-gray-700">
+              <div class="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/50">
+                <h4 class="text-sm font-semibold text-gray-800 dark:text-white/90">{{ formatReportDate(dateGroup.date) }}</h4>
+                <p class="text-xs text-gray-500 dark:text-gray-400">{{ dateGroup.serialCount }} serial{{ dateGroup.serialCount === 1 ? '' : 's' }}</p>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[860px]">
+                  <thead>
+                    <tr class="border-b border-gray-200 dark:border-gray-700">
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Brand</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Product</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Capacity</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Unit Type</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Serial Number</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Status</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Sales Order</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (brand of dateGroup.brands; track brand.brandName) {
+                      @for (product of brand.products; track product.productName) {
+                        @for (capacity of product.capacities; track capacity.capacityName) {
+                          @for (serial of capacity.serials; track serial.serialNumber) {
+                            <tr class="border-b border-gray-100 last:border-b-0 dark:border-gray-800/70">
+                              <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ brand.brandName }}</td>
+                              <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ product.productName }}</td>
+                              <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ capacity.capacityName }}</td>
+                              <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ serial.unitType ? formatReportUnitType(serial.unitType) : '-' }}</td>
+                              <td class="px-3 py-2 text-xs font-medium text-gray-800 dark:text-white/90">{{ serial.serialNumber }}</td>
+                              <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ serial.status }}</td>
+                              <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ serial.salesOrderNumber || '-' }}</td>
+                            </tr>
+                          }
+                        }
+                      }
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          } @empty {
+            <div class="mt-3 rounded-lg border border-gray-200 p-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+              No released serial numbers in this period.
+            </div>
+          }
+        }
+
+        @if (selectedReportKind === 'counts') {
+          <div class="grid grid-cols-1 gap-2 md:grid-cols-4">
+            <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Capacities</p>
+              <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ serialCountReportTotals.capacityCount }}</p>
+            </div>
+            <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">In-Stock Serials</p>
+              <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ serialCountReportTotals.serialCount }}</p>
+            </div>
+            <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Set Count</p>
+              <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ serialCountReportTotals.setCount }}</p>
+            </div>
+            <div class="rounded-md border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <p class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Unpaired</p>
+              <p class="mt-1 text-sm font-semibold text-gray-800 dark:text-white/90">{{ serialCountReportTotals.unpairedCount }}</p>
+            </div>
+          </div>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+            Set count matches inventory: for a SET product, in-stock serials are divided by its unit types. Indoor and Outdoor together make one set.
+          </p>
+
+          @for (brand of serialCountReportBrands; track brand.brandName) {
+            <section class="mt-4 rounded-lg border border-gray-200 dark:border-gray-700">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/50">
+                <h4 class="text-sm font-semibold text-gray-800 dark:text-white/90">{{ brand.brandName }}</h4>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  {{ brand.serialCount }} serials · {{ brand.setCount }} sets
+                  @if (brand.unpairedCount > 0) {
+                    · {{ brand.unpairedCount }} unpaired
+                  }
+                </p>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[760px]">
+                  <thead>
+                    <tr class="border-b border-gray-200 dark:border-gray-700">
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Product</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Capacity</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Unit</th>
+                      <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">In-Stock Serials</th>
+                      <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">Set Count</th>
+                      <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">Unpaired</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (product of brand.products; track product.productName) {
+                      @for (capacity of product.capacities; track capacity.capacityName) {
+                        <tr class="border-b border-gray-100 last:border-b-0 dark:border-gray-800/70">
+                          <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ product.productName }}</td>
+                          <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ capacity.capacityName }}</td>
+                          <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{ capacity.unit || '-' }}</td>
+                          <td class="px-3 py-2 text-right text-xs text-gray-700 dark:text-gray-300">{{ capacity.serialCount }}</td>
+                          <td class="px-3 py-2 text-right text-xs font-medium text-gray-800 dark:text-white/90">{{ capacity.setCount }}</td>
+                          <td class="px-3 py-2 text-right text-xs text-gray-700 dark:text-gray-300">{{ capacity.unpairedCount }}</td>
+                        </tr>
+                      }
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          } @empty {
+            <div class="mt-3 rounded-lg border border-gray-200 p-4 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+              No brand, product, or capacity records to count.
+            </div>
+          }
+        }
+      </div>
+    </div>
+  }
 
   @if (isLandCostingDrawerOpen && canViewLandCostingReport()) {
     <div class="fixed inset-0 z-100010 bg-gray-900/50" (click)="closeLandCostingDrawer()"></div>
