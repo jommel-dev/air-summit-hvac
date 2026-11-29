@@ -15,6 +15,7 @@ import {
 import { RbacService } from '../../shared/services/rbac.service';
 import { apiClient } from '../../shared/services/api-client';
 import { SerialInstallDialogComponent } from './serial-install-dialog/serial-install-dialog.component';
+import { DatePickerComponent } from '../../shared/components/form/date-picker/date-picker.component';
 import axios from 'axios';
 
 interface BrandFolder {
@@ -106,9 +107,69 @@ interface LandCostingReportGroup {
   inStockOutdoorCount: number;
 }
 
+type InventoryReportKind = 'land-costing' | 'released' | 'counts';
+type InventoryReportStep = 'choose' | 'dates';
+
+interface ReleasedSerialRow {
+  serialNumber: string;
+  unitType: string;
+  status: string;
+  salesOrderNumber: string;
+}
+
+interface ReleasedSerialCapacityGroup {
+  capacityName: string;
+  serialCount: number;
+  serials: ReleasedSerialRow[];
+}
+
+interface ReleasedSerialProductGroup {
+  productName: string;
+  serialCount: number;
+  capacities: ReleasedSerialCapacityGroup[];
+}
+
+interface ReleasedSerialBrandGroup {
+  brandName: string;
+  serialCount: number;
+  products: ReleasedSerialProductGroup[];
+}
+
+interface ReleasedSerialDateGroup {
+  date: string;
+  serialCount: number;
+  brands: ReleasedSerialBrandGroup[];
+}
+
+interface SerialSetCountCapacity {
+  capacityName: string;
+  serialCount: number;
+  setCount: number;
+  unpairedCount: number;
+  unit: string;
+}
+
+interface SerialSetCountProduct {
+  productName: string;
+  unit: string;
+  unitTypes: string[];
+  serialCount: number;
+  setCount: number;
+  unpairedCount: number;
+  capacities: SerialSetCountCapacity[];
+}
+
+interface SerialSetCountBrand {
+  brandName: string;
+  serialCount: number;
+  setCount: number;
+  unpairedCount: number;
+  products: SerialSetCountProduct[];
+}
+
 @Component({
   selector: 'app-inventory',
-  imports: [CommonModule, FormsModule, PageBreadcrumbComponent, EntityEditModalComponent, SerialInstallDialogComponent],
+  imports: [CommonModule, FormsModule, PageBreadcrumbComponent, EntityEditModalComponent, SerialInstallDialogComponent, DatePickerComponent],
   templateUrl: './inventory.component.html',
 })
 export class InventoryComponent implements OnInit {
@@ -164,8 +225,27 @@ export class InventoryComponent implements OnInit {
   capacityStockError = '';
   isLoadingLandCostingReport = false;
   landCostingError = '';
+  landCostingScopeLabel = '';
   landCostingDateFrom = '';
   landCostingDateTo = '';
+  isReportPickerOpen = false;
+  isReportResultOpen = false;
+  isGeneratingReport = false;
+  reportStep: InventoryReportStep = 'choose';
+  selectedReportKind: InventoryReportKind | null = null;
+  reportDateFrom = '';
+  reportDateTo = '';
+  reportBrandName = '';
+  reportProductId: number | null = null;
+  reportCapacityId: number | null = null;
+  reportError = '';
+  reportExportError = '';
+  releasedReportError = '';
+  releasedReportDates: ReleasedSerialDateGroup[] = [];
+  releasedReportTotals = { serialCount: 0, dateCount: 0 };
+  serialCountReportError = '';
+  serialCountReportBrands: SerialSetCountBrand[] = [];
+  serialCountReportTotals = { serialCount: 0, setCount: 0, unpairedCount: 0, capacityCount: 0 };
   landCostingGroups: LandCostingReportGroup[] = [];
   landCostingTotals = {
     serialCount: 0,
@@ -416,7 +496,9 @@ export class InventoryComponent implements OnInit {
     this.selectedSerialUnitType = 'all';
     this.serialCurrentPage = 1;
     void this.loadCapacityStockSummary(productId, capacityId);
-    void this.loadLandCostingReport(productId, capacityId);
+    if (!this.isReportResultOpen) {
+      void this.loadLandCostingReport(productId, capacityId);
+    }
     this.expandedBrands.add(brandName);
     this.expandedProducts.add(this.getProductTreeKey(brandName, productId));
   }
@@ -444,6 +526,213 @@ export class InventoryComponent implements OnInit {
 
   closeLandCostingDrawer(): void {
     this.isLandCostingDrawerOpen = false;
+  }
+
+  openReportPicker(): void {
+    this.isReportPickerOpen = true;
+    this.isReportResultOpen = false;
+    this.reportStep = 'choose';
+    this.selectedReportKind = null;
+    this.reportError = '';
+    this.initializeReportDateRange('land-costing');
+  }
+
+  closeReportPicker(): void {
+    if (this.isGeneratingReport) {
+      return;
+    }
+
+    this.isReportPickerOpen = false;
+    this.reportError = '';
+  }
+
+  closeReportResult(): void {
+    this.isReportResultOpen = false;
+  }
+
+  selectInventoryReport(kind: InventoryReportKind): void {
+    if (kind === 'land-costing' && !this.canViewLandCostingReport()) {
+      this.reportError = 'You do not have permission to view the land costing report.';
+      return;
+    }
+
+    this.selectedReportKind = kind;
+    this.reportStep = 'dates';
+    this.reportError = '';
+    this.reportBrandName = this.selectedBrandName ?? '';
+    this.reportProductId = this.toReportId(this.selectedProductId);
+    this.reportCapacityId = this.toReportId(this.selectedCapacityId);
+    this.syncReportSelection();
+    this.initializeReportDateRange(kind);
+  }
+
+  get reportBrandProducts(): ProductOption[] {
+    return this.brandFolders.find((folder) => folder.name === this.reportBrandName)?.products ?? [];
+  }
+
+  get reportProductCapacities(): ProductCapacityOption[] {
+    const product = this.reportBrandProducts.find((entry) => this.sameReportId(entry.id, this.reportProductId));
+    return product?.capacities ?? [];
+  }
+
+  get reportProductSelectValue(): string {
+    return this.reportProductId == null ? '' : String(this.reportProductId);
+  }
+
+  get reportCapacitySelectValue(): string {
+    return this.reportCapacityId == null ? '' : String(this.reportCapacityId);
+  }
+
+  setReportBrand(name: string): void {
+    this.reportBrandName = name;
+    this.reportProductId = null;
+    this.reportCapacityId = null;
+  }
+
+  setReportProduct(value: string | number): void {
+    this.reportProductId = this.toReportId(value);
+    this.reportCapacityId = null;
+  }
+
+  setReportCapacity(value: string | number): void {
+    this.reportCapacityId = this.toReportId(value);
+  }
+
+  private toReportId(value: string | number | null | undefined): number | null {
+    const id = Number(value);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  }
+
+  private sameReportId(left: string | number | null | undefined, right: string | number | null | undefined): boolean {
+    const leftId = this.toReportId(left);
+    const rightId = this.toReportId(right);
+    return leftId != null && leftId === rightId;
+  }
+
+  private syncReportSelection(): void {
+    const product = this.reportBrandProducts.find((entry) => this.sameReportId(entry.id, this.reportProductId));
+    if (!product) {
+      this.reportProductId = null;
+      this.reportCapacityId = null;
+      return;
+    }
+
+    const capacity = product.capacities.find((entry) => this.sameReportId(entry.id, this.reportCapacityId));
+    if (!capacity) {
+      this.reportCapacityId = null;
+    }
+  }
+
+  backToReportChoices(): void {
+    this.reportStep = 'choose';
+    this.reportError = '';
+  }
+
+  reportKindLabel(kind: InventoryReportKind | null): string {
+    if (kind === 'land-costing') {
+      return 'Land Costing Report';
+    }
+    if (kind === 'released') {
+      return 'Serial Number Released';
+    }
+    if (kind === 'counts') {
+      return 'Serial Number Counts';
+    }
+    return 'Report';
+  }
+
+  reportDateHint(kind: InventoryReportKind | null): string {
+    if (kind === 'land-costing') {
+      return 'Same land costing report as a capacity, for the brand, product, and capacity you choose. Dates use the purchase order date.';
+    }
+    if (kind === 'released') {
+      return 'Uses the date the serial was released. Enter one date for a single day, or both dates for a range.';
+    }
+    if (kind === 'counts') {
+      return 'Counts in-stock serials received in this period, then groups them into sets. Enter one date for a single day, or both dates for a range.';
+    }
+    return 'Enter one date for a single day, or both dates for a range.';
+  }
+
+  formatReportDate(value: string): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? '').trim());
+    if (!match) {
+      return value || '-';
+    }
+
+    const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return date.toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' });
+  }
+
+  formatReportUnitType(value: string): string {
+    return this.formatUnitTypeLabel(value);
+  }
+
+  onReportDateFromChange(event: { dateStr?: string }): void {
+    this.reportDateFrom = String(event.dateStr ?? '').trim();
+  }
+
+  onReportDateToChange(event: { dateStr?: string }): void {
+    this.reportDateTo = String(event.dateStr ?? '').trim();
+  }
+
+  async generateInventoryReport(): Promise<void> {
+    if (this.isGeneratingReport || !this.selectedReportKind) {
+      return;
+    }
+
+    this.reportError = '';
+    this.reportExportError = '';
+    const range = this.resolveReportDateRange();
+    if (!range) {
+      return;
+    }
+
+    this.reportDateFrom = range.dateFrom;
+    this.reportDateTo = range.dateTo;
+    this.isGeneratingReport = true;
+
+    try {
+      if (this.selectedReportKind === 'land-costing') {
+        if (!this.canViewLandCostingReport()) {
+          this.reportError = 'You do not have permission to view the land costing report.';
+          return;
+        }
+
+        if (!this.reportProductId || !this.reportCapacityId) {
+          this.reportError = 'Choose a brand, product, and capacity for the land costing report.';
+          return;
+        }
+
+        const product = this.reportBrandProducts.find((entry) => this.sameReportId(entry.id, this.reportProductId));
+        const capacity = this.reportProductCapacities.find((entry) => this.sameReportId(entry.id, this.reportCapacityId));
+        this.landCostingDateFrom = range.dateFrom;
+        this.landCostingDateTo = range.dateTo;
+        this.landCostingScopeLabel = [this.reportBrandName, product?.name, capacity?.name].filter(Boolean).join(' · ');
+        await this.loadLandCostingReport(this.reportProductId, this.reportCapacityId);
+        if (this.landCostingError) {
+          this.reportError = this.landCostingError;
+          return;
+        }
+      } else if (this.selectedReportKind === 'released') {
+        await this.loadReleasedSerialReport(range.dateFrom, range.dateTo);
+        if (this.releasedReportError) {
+          this.reportError = this.releasedReportError;
+          return;
+        }
+      } else {
+        await this.loadSerialSetCountReport(range.dateFrom, range.dateTo);
+        if (this.serialCountReportError) {
+          this.reportError = this.serialCountReportError;
+          return;
+        }
+      }
+
+      this.isReportPickerOpen = false;
+      this.isReportResultOpen = true;
+    } finally {
+      this.isGeneratingReport = false;
+    }
   }
 
   getSerialStatusColorClass(row: LandCostingReportItemRow): string {
@@ -656,6 +945,317 @@ export class InventoryComponent implements OnInit {
     const bytes = await document.save();
     const pdfBytes = new Uint8Array(bytes);
     this.downloadBlob(new Blob([pdfBytes], { type: 'application/pdf' }), `land_costing_${this.landCostingDateFrom}_${this.landCostingDateTo}.pdf`);
+  }
+
+  canExportCurrentReport(): boolean {
+    if (this.selectedReportKind === 'land-costing') {
+      return this.landCostingGroups.length > 0 && this.canExportLandCostingReport();
+    }
+    if (this.selectedReportKind === 'released') {
+      return this.releasedReportTotals.serialCount > 0;
+    }
+    if (this.selectedReportKind === 'counts') {
+      return this.serialCountReportBrands.length > 0;
+    }
+    return false;
+  }
+
+  async exportCurrentReport(format: 'excel' | 'pdf'): Promise<void> {
+    this.reportExportError = '';
+    try {
+      if (this.selectedReportKind === 'land-costing') {
+        if (format === 'excel') {
+          await this.exportLandCostingAsExcel();
+        } else {
+          await this.exportLandCostingAsPdf();
+        }
+        return;
+      }
+
+      if (this.selectedReportKind === 'released') {
+        if (format === 'excel') {
+          await this.exportReleasedReportAsExcel();
+        } else {
+          await this.exportReleasedReportAsPdf();
+        }
+        return;
+      }
+
+      if (format === 'excel') {
+        await this.exportSerialCountReportAsExcel();
+      } else {
+        await this.exportSerialCountReportAsPdf();
+      }
+    } catch {
+      this.reportExportError = 'Unable to export this report.';
+    }
+  }
+
+  private async exportReleasedReportAsExcel(): Promise<void> {
+    if (this.releasedReportTotals.serialCount === 0) {
+      this.reportExportError = 'No released serials available to export.';
+      return;
+    }
+
+    const excelJs = await import('exceljs');
+    const workbook = new excelJs.Workbook();
+    const worksheet = workbook.addWorksheet('Serial Number Released');
+    worksheet.addRow(['Air Summit']);
+    worksheet.addRow([`Date Range: ${this.reportDateFrom} to ${this.reportDateTo}`]);
+    worksheet.addRow(['Serial Number Released']);
+    worksheet.addRow([]);
+    worksheet.getRow(1).font = { bold: true, size: 14 };
+    worksheet.getRow(3).font = { bold: true, size: 12 };
+
+    const header = ['Date', 'Brand', 'Product', 'Capacity', 'Unit Type', 'Serial Number', 'Status', 'Sales Order'];
+    worksheet.addRow(header);
+    worksheet.getRow(worksheet.lastRow?.number ?? 5).font = { bold: true };
+
+    for (const dateGroup of this.releasedReportDates) {
+      for (const brand of dateGroup.brands) {
+        for (const product of brand.products) {
+          for (const capacity of product.capacities) {
+            for (const serial of capacity.serials) {
+              worksheet.addRow([
+                dateGroup.date,
+                brand.brandName,
+                product.productName,
+                capacity.capacityName,
+                serial.unitType ? this.formatReportUnitType(serial.unitType) : '-',
+                serial.serialNumber,
+                serial.status,
+                serial.salesOrderNumber || '-',
+              ]);
+            }
+          }
+        }
+      }
+    }
+
+    worksheet.addRow([]);
+    const totalRow = worksheet.addRow(['Total released serials', this.releasedReportTotals.serialCount]);
+    totalRow.font = { bold: true };
+    worksheet.columns = [
+      { width: 14 },
+      { width: 22 },
+      { width: 28 },
+      { width: 18 },
+      { width: 14 },
+      { width: 22 },
+      { width: 16 },
+      { width: 16 },
+    ];
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    this.downloadBlob(
+      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      `serial_released_${this.reportDateFrom}_${this.reportDateTo}.xlsx`,
+    );
+  }
+
+  private async exportReleasedReportAsPdf(): Promise<void> {
+    if (this.releasedReportTotals.serialCount === 0) {
+      this.reportExportError = 'No released serials available to export.';
+      return;
+    }
+
+    const rows: string[][] = [];
+    for (const dateGroup of this.releasedReportDates) {
+      for (const brand of dateGroup.brands) {
+        for (const product of brand.products) {
+          for (const capacity of product.capacities) {
+            for (const serial of capacity.serials) {
+              rows.push([
+                dateGroup.date,
+                brand.brandName,
+                product.productName,
+                capacity.capacityName,
+                serial.unitType ? this.formatReportUnitType(serial.unitType) : '-',
+                serial.serialNumber,
+                serial.status,
+                serial.salesOrderNumber || '-',
+              ]);
+            }
+          }
+        }
+      }
+    }
+
+    await this.downloadTabularPdf({
+      title: 'Serial Number Released',
+      fileName: `serial_released_${this.reportDateFrom}_${this.reportDateTo}.pdf`,
+      columns: [
+        { title: 'Date', x: 28, max: 12 },
+        { title: 'Brand', x: 100, max: 16 },
+        { title: 'Product', x: 200, max: 18 },
+        { title: 'Capacity', x: 320, max: 12 },
+        { title: 'Unit', x: 410, max: 10 },
+        { title: 'Serial', x: 480, max: 18 },
+        { title: 'Status', x: 610, max: 12 },
+        { title: 'SO', x: 700, max: 12 },
+      ],
+      rows,
+      footer: `Total released serials: ${this.releasedReportTotals.serialCount}`,
+    });
+  }
+
+  private async exportSerialCountReportAsExcel(): Promise<void> {
+    if (this.serialCountReportBrands.length === 0) {
+      this.reportExportError = 'No serial counts available to export.';
+      return;
+    }
+
+    const excelJs = await import('exceljs');
+    const workbook = new excelJs.Workbook();
+    const worksheet = workbook.addWorksheet('Serial Number Counts');
+    worksheet.addRow(['Air Summit']);
+    worksheet.addRow([`Date Range: ${this.reportDateFrom} to ${this.reportDateTo}`]);
+    worksheet.addRow(['Serial Number Counts']);
+    worksheet.addRow([]);
+    worksheet.getRow(1).font = { bold: true, size: 14 };
+    worksheet.getRow(3).font = { bold: true, size: 12 };
+    worksheet.addRow(['Brand', 'Product', 'Capacity', 'Unit', 'In-Stock Serials', 'Set Count', 'Unpaired']);
+    worksheet.getRow(worksheet.lastRow?.number ?? 5).font = { bold: true };
+
+    for (const brand of this.serialCountReportBrands) {
+      for (const product of brand.products) {
+        for (const capacity of product.capacities) {
+          worksheet.addRow([
+            brand.brandName,
+            product.productName,
+            capacity.capacityName,
+            capacity.unit || '-',
+            capacity.serialCount,
+            capacity.setCount,
+            capacity.unpairedCount,
+          ]);
+        }
+      }
+    }
+
+    worksheet.addRow([]);
+    const totalRow = worksheet.addRow([
+      'Total',
+      '',
+      '',
+      '',
+      this.serialCountReportTotals.serialCount,
+      this.serialCountReportTotals.setCount,
+      this.serialCountReportTotals.unpairedCount,
+    ]);
+    totalRow.font = { bold: true };
+    worksheet.columns = [
+      { width: 22 },
+      { width: 28 },
+      { width: 18 },
+      { width: 12 },
+      { width: 18 },
+      { width: 14 },
+      { width: 12 },
+    ];
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    this.downloadBlob(
+      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      `serial_set_counts_${this.reportDateFrom}_${this.reportDateTo}.xlsx`,
+    );
+  }
+
+  private async exportSerialCountReportAsPdf(): Promise<void> {
+    if (this.serialCountReportBrands.length === 0) {
+      this.reportExportError = 'No serial counts available to export.';
+      return;
+    }
+
+    const rows: string[][] = [];
+    for (const brand of this.serialCountReportBrands) {
+      for (const product of brand.products) {
+        for (const capacity of product.capacities) {
+          rows.push([
+            brand.brandName,
+            product.productName,
+            capacity.capacityName,
+            capacity.unit || '-',
+            String(capacity.serialCount),
+            String(capacity.setCount),
+            String(capacity.unpairedCount),
+          ]);
+        }
+      }
+    }
+
+    await this.downloadTabularPdf({
+      title: 'Serial Number Counts',
+      fileName: `serial_set_counts_${this.reportDateFrom}_${this.reportDateTo}.pdf`,
+      columns: [
+        { title: 'Brand', x: 40, max: 18 },
+        { title: 'Product', x: 160, max: 22 },
+        { title: 'Capacity', x: 320, max: 14 },
+        { title: 'Unit', x: 430, max: 10 },
+        { title: 'Serials', x: 510, max: 10 },
+        { title: 'Sets', x: 590, max: 8 },
+        { title: 'Unpaired', x: 660, max: 10 },
+      ],
+      rows,
+      footer: `Total serials: ${this.serialCountReportTotals.serialCount} | Sets: ${this.serialCountReportTotals.setCount} | Unpaired: ${this.serialCountReportTotals.unpairedCount}`,
+    });
+  }
+
+  private async downloadTabularPdf(input: {
+    title: string;
+    fileName: string;
+    columns: Array<{ title: string; x: number; max: number }>;
+    rows: string[][];
+    footer: string;
+  }): Promise<void> {
+    const pdfLib = await import('pdf-lib');
+    const document = await pdfLib.PDFDocument.create();
+    const font = await document.embedFont(pdfLib.StandardFonts.Helvetica);
+    const fontBold = await document.embedFont(pdfLib.StandardFonts.HelveticaBold);
+    const pageWidth = 842;
+    const pageHeight = 595;
+    let page = document.addPage([pageWidth, pageHeight]);
+    let y = pageHeight - 40;
+
+    const safe = (value: string): string => String(value ?? '').replace(/[^\x20-\x7E]/g, ' ');
+    const clip = (value: string, max: number): string => {
+      const text = safe(value);
+      return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 3))}...`;
+    };
+    const drawHeader = () => {
+      page.drawText('Air Summit', { x: 40, y, size: 14, font: fontBold });
+      y -= 18;
+      page.drawText(safe(`Date Range: ${this.reportDateFrom} to ${this.reportDateTo}`), { x: 40, y, size: 10, font });
+      y -= 20;
+      page.drawText(safe(input.title), { x: 40, y, size: 12, font: fontBold });
+      y -= 18;
+      for (const column of input.columns) {
+        page.drawText(column.title, { x: column.x, y, size: 9, font: fontBold });
+      }
+      y -= 14;
+    };
+    const ensureSpace = (required: number) => {
+      if (y >= required) {
+        return;
+      }
+      page = document.addPage([pageWidth, pageHeight]);
+      y = pageHeight - 40;
+      drawHeader();
+    };
+
+    drawHeader();
+    for (const row of input.rows) {
+      ensureSpace(36);
+      input.columns.forEach((column, index) => {
+        page.drawText(clip(row[index] ?? '-', column.max), { x: column.x, y, size: 8, font });
+      });
+      y -= 11;
+    }
+
+    ensureSpace(40);
+    page.drawText(safe(input.footer), { x: 40, y, size: 11, font: fontBold });
+    const bytes = await document.save();
+    this.downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), input.fileName);
   }
 
   setActiveCapacitySerialTab(tab: CapacitySerialTab): void {
@@ -939,6 +1539,22 @@ export class InventoryComponent implements OnInit {
     this.closeBrandContextMenu();
     this.closeProductContextMenu();
     this.closeCapacityContextMenu();
+  }
+
+  @HostListener('document:keydown.escape')
+  onDocumentEscape(): void {
+    if (this.isGuardDialogOpen) {
+      return;
+    }
+
+    if (this.isReportResultOpen) {
+      this.closeReportResult();
+      return;
+    }
+
+    if (this.isReportPickerOpen) {
+      this.closeReportPicker();
+    }
   }
 
   @HostListener('document:contextmenu', ['$event'])
@@ -2623,9 +3239,20 @@ export class InventoryComponent implements OnInit {
     return `${counts.inStock} in stock`;
   }
 
-  private async loadLandCostingReport(productId: number, capacityId: number): Promise<void> {
+  private async loadLandCostingReport(productId?: number | null, capacityId?: number | null): Promise<void> {
     this.isLoadingLandCostingReport = true;
     this.landCostingError = '';
+
+    const params: Record<string, string | number> = {
+      dateFrom: this.landCostingDateFrom,
+      dateTo: this.landCostingDateTo,
+    };
+    if (productId) {
+      params['productId'] = productId;
+    }
+    if (capacityId) {
+      params['capacityId'] = capacityId;
+    }
 
     try {
       const response = await apiClient.get<{
@@ -2663,12 +3290,7 @@ export class InventoryComponent implements OnInit {
           }>;
         };
       }>('/serial-number/reports/land-costing', {
-        params: {
-          dateFrom: this.landCostingDateFrom,
-          dateTo: this.landCostingDateTo,
-          productId,
-          capacityId,
-        },
+        params,
       });
 
       if (!response.data.success || !response.data.item) {
@@ -2766,6 +3388,127 @@ export class InventoryComponent implements OnInit {
     const from = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate());
     this.landCostingDateFrom = this.formatDateOnly(from.toISOString());
     this.landCostingDateTo = this.formatDateOnly(now.toISOString());
+  }
+
+  private initializeReportDateRange(kind: InventoryReportKind): void {
+    const today = this.localDateInput(new Date());
+    if (kind === 'counts') {
+      this.reportDateFrom = '2020-01-01';
+      this.reportDateTo = today;
+      return;
+    }
+
+    const from = new Date();
+    from.setMonth(from.getMonth() - 6);
+    this.reportDateFrom = this.localDateInput(from);
+    this.reportDateTo = today;
+  }
+
+  private localDateInput(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  private resolveReportDateRange(): { dateFrom: string; dateTo: string } | null {
+    const from = this.reportDateFrom.trim();
+    const to = this.reportDateTo.trim();
+    if (!from && !to) {
+      this.reportError = 'Choose a date or a date range.';
+      return null;
+    }
+
+    const dateFrom = from || to;
+    const dateTo = to || from;
+    if (dateFrom > dateTo) {
+      return { dateFrom: dateTo, dateTo: dateFrom };
+    }
+
+    return { dateFrom, dateTo };
+  }
+
+  private async loadReleasedSerialReport(dateFrom: string, dateTo: string): Promise<void> {
+    this.releasedReportError = '';
+    this.releasedReportDates = [];
+    this.releasedReportTotals = { serialCount: 0, dateCount: 0 };
+
+    try {
+      const response = await apiClient.get<{
+        success: boolean;
+        message?: string;
+        item?: {
+          totals?: { serialCount?: number; dateCount?: number };
+          dates?: ReleasedSerialDateGroup[];
+        };
+      }>('/serial-number/reports/released-serials', {
+        params: { dateFrom, dateTo },
+      });
+
+      if (!response.data.success || !response.data.item) {
+        this.releasedReportError = response.data.message ?? 'Unable to load released serial report';
+        return;
+      }
+
+      this.releasedReportDates = Array.isArray(response.data.item.dates) ? response.data.item.dates : [];
+      this.releasedReportTotals = {
+        serialCount: Number(response.data.item.totals?.serialCount) || 0,
+        dateCount: Number(response.data.item.totals?.dateCount) || this.releasedReportDates.length,
+      };
+    } catch (error: unknown) {
+      if (axios.isAxiosError(error)) {
+        this.releasedReportError =
+          (error.response?.data as { message?: string } | undefined)?.message ??
+          'Unable to load released serial report';
+      } else {
+        this.releasedReportError = 'Unable to load released serial report';
+      }
+    }
+  }
+
+  private async loadSerialSetCountReport(dateFrom: string, dateTo: string): Promise<void> {
+    this.serialCountReportError = '';
+    this.serialCountReportBrands = [];
+    this.serialCountReportTotals = { serialCount: 0, setCount: 0, unpairedCount: 0, capacityCount: 0 };
+
+    try {
+      const response = await apiClient.get<{
+        success: boolean;
+        message?: string;
+        item?: {
+          totals?: {
+            serialCount?: number;
+            setCount?: number;
+            unpairedCount?: number;
+            capacityCount?: number;
+          };
+          brands?: SerialSetCountBrand[];
+        };
+      }>('/serial-number/reports/serial-set-counts', {
+        params: { dateFrom, dateTo },
+      });
+
+      if (!response.data.success || !response.data.item) {
+        this.serialCountReportError = response.data.message ?? 'Unable to load serial count report';
+        return;
+      }
+
+      this.serialCountReportBrands = Array.isArray(response.data.item.brands) ? response.data.item.brands : [];
+      this.serialCountReportTotals = {
+        serialCount: Number(response.data.item.totals?.serialCount) || 0,
+        setCount: Number(response.data.item.totals?.setCount) || 0,
+        unpairedCount: Number(response.data.item.totals?.unpairedCount) || 0,
+        capacityCount: Number(response.data.item.totals?.capacityCount) || 0,
+      };
+    } catch (error: unknown) {
+      if (axios.isAxiosError(error)) {
+        this.serialCountReportError =
+          (error.response?.data as { message?: string } | undefined)?.message ??
+          'Unable to load serial count report';
+      } else {
+        this.serialCountReportError = 'Unable to load serial count report';
+      }
+    }
   }
 
   private downloadBlob(blob: Blob, fileName: string): void {

@@ -321,6 +321,36 @@ export class SerialNumberController {
     });
   }
 
+  @Get('reports/released-serials')
+  getReleasedSerialReport(
+    @Query('dateFrom') dateFromInput: string | undefined,
+    @Query('dateTo') dateToInput: string | undefined,
+    @Query('branchId') branchIdQuery: string | undefined,
+    @Req() request: { user?: Record<string, unknown> },
+  ) {
+    const branchId = resolveBranchId(request, branchIdQuery);
+    return this.serialNumberService.getReleasedSerialReport({
+      dateFromInput,
+      dateToInput,
+      branchId,
+    });
+  }
+
+  @Get('reports/serial-set-counts')
+  getSerialSetCountReport(
+    @Query('dateFrom') dateFromInput: string | undefined,
+    @Query('dateTo') dateToInput: string | undefined,
+    @Query('branchId') branchIdQuery: string | undefined,
+    @Req() request: { user?: Record<string, unknown> },
+  ) {
+    const branchId = resolveBranchId(request, branchIdQuery);
+    return this.serialNumberService.getSerialSetCountReport({
+      dateFromInput,
+      dateToInput,
+      branchId,
+    });
+  }
+
   @Get('global-search')
   async globalSearch(
     @Query('search') search: string,
